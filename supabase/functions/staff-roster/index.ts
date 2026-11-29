@@ -12,6 +12,14 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 // 'set-unavailable' (can't work at all), 'set-partial' (can work, but only
 // inside a window -- "until 2pm", "from 2pm", "9am to 2pm"), and
 // 'clear-unavailable' (undo either).
+//
+// When someone sets themselves unavailable / limited, managers are emailed
+// straight away (one email per submission -- a holiday range is one call, so
+// one email). Recipients live per organisation in
+// organisations.time_off_notify_emails (its own column, not the config blob
+// the desktop app rewrites wholesale); no list = no email. A
+// re-submit that changes nothing doesn't email again, and a failed email
+// never fails the staff member's save.
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -107,6 +115,17 @@ function groupIntoShifts(rows: SlotRow[]): Shift[] {
   return shifts;
 }
 
+// Contiguous {start, end} runs from one day's 15-minute slots (end exclusive).
+function shiftRunsOf(slots: string[]): { start: string; end: string }[] {
+  const runs: { start: string; end: string }[] = [];
+  [...slots].sort().forEach(slot => {
+    const end = minutesToSlot(slotMinutes(slot) + 15);
+    const last = runs[runs.length - 1];
+    if (last && last.end === slot) last.end = end; else runs.push({ start: slot, end });
+  });
+  return runs;
+}
+
 type AvailRow = { status: string; notes: string | null; start_time: string | null; end_time: string | null };
 
 function availabilityOf(row: AvailRow) {
@@ -116,6 +135,112 @@ function availabilityOf(row: AvailRow) {
     to: row.status === 'partial' ? row.end_time : null,
     note: row.notes || '',
   };
+}
+
+// ── Manager notification (Resend) ───────────────────────────────────────────
+
+// Same deployment URL the other R-Shift emails link to.
+const APP_URL = 'https://r-shift-git-main-clark-wenborns-projects.vercel.app';
+const BRAND = '#3B5BDB';
+const RESEND_TIMEOUT_MS = 5000;
+
+// Staff type the reason themselves, so everything user-supplied is escaped
+// before it goes into the email's HTML.
+const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+function time12(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  return `${h % 12 === 0 ? 12 : h % 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h >= 12 ? 'pm' : 'am'}`;
+}
+
+function windowText(from: string | null, to: string | null): string {
+  if (from && to) return `${time12(from)} – ${time12(to)}`;
+  if (to) return `until ${time12(to)}`;
+  if (from) return `from ${time12(from)}`;
+  return '';
+}
+
+// Consecutive days collapse into ranges: [{from, to, count}]
+function rangesOf(sortedDates: string[]) {
+  const out: { from: string; to: string; count: number }[] = [];
+  for (const d of sortedDates) {
+    const last = out[out.length - 1];
+    if (last && addDays(last.to, 1) === d) { last.to = d; last.count++; }
+    else out.push({ from: d, to: d, count: 1 });
+  }
+  return out;
+}
+
+const rangeText = (r: { from: string; to: string; count: number }) =>
+  r.from === r.to ? dayLabel(r.from) : `${dayLabel(r.from)} – ${dayLabel(r.to)} (${r.count} days)`;
+
+type Clash = { date: string; runs: { start: string; end: string }[] };
+
+function buildTimeOffEmail(opts: {
+  staffName: string; partial: boolean; window: string; note: string; ranges: ReturnType<typeof rangesOf>; clashes: Clash[];
+}) {
+  const { staffName, partial, window, note, ranges, clashes } = opts;
+  const what = partial ? `Limited hours (can work ${window})` : "Can't work";
+  const when = ranges.map(rangeText).join('; ');
+  const subject = `${partial ? 'Limited hours' : 'Time off'}: ${staffName} — ${ranges.length === 1 ? rangeText(ranges[0]) : `${ranges.length} date ranges`}`;
+
+  const clashLines = clashes.map(c => `${dayLabel(c.date)} (rostered ${c.runs.map(r => `${time12(r.start)} – ${time12(r.end)}`).join(', ')})`);
+
+  const row = (label: string, value: string) => `<tr>
+    <td style="padding:7px 0;font-size:11px;font-weight:700;color:#94A3B8;text-transform:uppercase;letter-spacing:0.04em;width:96px;vertical-align:top">${label}</td>
+    <td style="padding:7px 0;font-size:14px;color:#1E293B;font-weight:600">${value}</td></tr>`;
+
+  const html = `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif">
+  <div style="max-width:520px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #E2E8F0">
+    <div style="background:${BRAND};padding:18px 22px">
+      <div style="color:rgba(255,255,255,0.7);font-size:11px;font-weight:700;letter-spacing:0.07em;text-transform:uppercase">R-Shift</div>
+      <div style="color:#fff;font-size:19px;font-weight:800;margin-top:2px">${partial ? 'Limited hours' : 'Time off'} · ${esc(staffName)}</div>
+    </div>
+    <div style="padding:18px 22px">
+      <table style="width:100%;border-collapse:collapse">
+        ${row('Who', esc(staffName))}
+        ${row('Dates', ranges.map(r => esc(rangeText(r))).join('<br>'))}
+        ${row('Type', `<span style="display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:${partial ? '#FEF3C7' : '#FEE2E2'};color:${partial ? '#B45309' : '#B91C1C'}">${esc(what)}</span>`)}
+        ${row('Reason', note ? esc(note) : '<span style="color:#94A3B8;font-weight:500">None given</span>')}
+      </table>
+      ${clashes.length ? `<div style="margin-top:14px;padding:12px 14px;border-radius:10px;background:#FEF2F2;border:1px solid #FECACA">
+        <div style="font-size:12px;font-weight:800;color:#B91C1C;margin-bottom:4px">⚠ Clashes with rostered shifts</div>
+        ${clashLines.map(l => `<div style="font-size:13px;color:#7F1D1D">${esc(l)}</div>`).join('')}
+      </div>` : ''}
+      <a href="${APP_URL}" style="display:inline-block;margin-top:18px;background:${BRAND};color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 20px;border-radius:10px">Open R-Shift → Roster → Time off</a>
+    </div>
+  </div></body></html>`;
+
+  const text = [`${partial ? 'Limited hours' : 'Time off'}: ${staffName}`, `Dates: ${when}`, `Type: ${what}`, `Reason: ${note || 'None given'}`,
+    ...(clashLines.length ? ['', 'Clashes with rostered shifts:', ...clashLines] : []), '', `Open R-Shift (Roster > Time off): ${APP_URL}`].join('\n');
+
+  return { subject, html, text };
+}
+
+// Best-effort: never throws, and gives up after RESEND_TIMEOUT_MS, so a slow or
+// broken mail provider can't hold up or fail the staff member's own save.
+async function emailManagers(org: { time_off_notify_emails?: string[] | null }, email: { subject: string; html: string; text: string }) {
+  const list = org.time_off_notify_emails;
+  const to = Array.isArray(list) ? list.filter((e): e is string => typeof e === 'string' && /^[^@\s]+@[^@\s]+$/.test(e)) : [];
+  const key = Deno.env.get('RESEND_API_KEY');
+  if (to.length === 0) return;
+  if (!key) { console.error('time-off email skipped: RESEND_API_KEY is not set'); return; }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), RESEND_TIMEOUT_MS);
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'R-Shift <roster@itsrecess.com.au>', to, subject: email.subject, html: email.html, text: email.text }),
+    });
+    if (!res.ok) console.error('Resend error:', res.status, await res.text());
+  } catch (err) {
+    console.error('time-off email failed:', err);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function groupSlotsByDate(rows: (SlotRow & { date_key: string })[]) {
@@ -144,7 +269,7 @@ serve(async (req) => {
 
     const { data: org } = await supabase
       .from('organisations')
-      .select('id, name, timezone')
+      .select('id, name, timezone, time_off_notify_emails')
       .eq('staff_hub_public_token', token)
       .single();
 
@@ -228,10 +353,22 @@ serve(async (req) => {
         if (startTime && endTime && startTime >= endTime) return json({ error: 'The end time has to be after the start time.' });
       }
 
+      const status = action === 'set-partial' ? 'partial' : 'unavailable';
+
+      // What's there now, so a re-submit that changes nothing doesn't email again
+      const { data: existing } = await supabase.from('staff_availability')
+        .select('date, status, start_time, end_time, notes').eq('staff_id', staff.id).in('date', unique);
+      const prev = new Map((existing || []).map(r => [r.date, r]));
+      const hhmm = (t: string | null | undefined) => (t ? t.slice(0, 5) : null);
+      const changed = unique.filter(d => {
+        const p = prev.get(d);
+        return !p || p.status !== status || hhmm(p.start_time) !== startTime || hhmm(p.end_time) !== endTime || (p.notes || '') !== note;
+      }).sort();
+
       const { error } = await supabase.from('staff_availability').upsert(
         unique.map(date => ({
           org_id: org.id, staff_id: staff.id, date,
-          status: action === 'set-partial' ? 'partial' : 'unavailable',
+          status,
           start_time: startTime, end_time: endTime, notes: note || null,
         })),
         { onConflict: 'staff_id,date' }
@@ -240,9 +377,30 @@ serve(async (req) => {
 
       // Tell them if they've just blocked out a day they're already rostered
       // on -- saved anyway, but that's a conversation with their manager.
-      const { data: clashes } = await supabase.from('schedules').select('date_key')
+      const { data: clashes } = await supabase.from('schedules').select('date_key, time_slot')
         .eq('staff_id', staff.id).in('date_key', unique);
       const rostered = [...new Set((clashes || []).map(c => c.date_key))].sort();
+
+      // Tell the managers. Only dates that actually changed, and only the
+      // shifts that genuinely conflict (any shift if they can't work; shifts
+      // outside the window if they're limited).
+      if (changed.length > 0) {
+        const slotsByDay = new Map<string, string[]>();
+        (clashes || []).forEach(c => {
+          if (!slotsByDay.has(c.date_key)) slotsByDay.set(c.date_key, []);
+          slotsByDay.get(c.date_key)!.push(c.time_slot);
+        });
+        const clashList: Clash[] = changed.flatMap(date => {
+          const runs = shiftRunsOf(slotsByDay.get(date) || []).filter(r =>
+            action !== 'set-partial' || (startTime && r.start < startTime) || (endTime && r.end > endTime));
+          return runs.length ? [{ date, runs }] : [];
+        });
+        await emailManagers(org, buildTimeOffEmail({
+          staffName: staff.name, partial: action === 'set-partial', window: windowText(startTime, endTime),
+          note, ranges: rangesOf(changed), clashes: clashList,
+        }));
+      }
+
       return json({ ok: true, rostered: rostered.map(d => ({ dateKey: d, label: dayLabel(d) })) });
     }
 
