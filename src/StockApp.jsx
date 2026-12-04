@@ -775,6 +775,11 @@ function withCategoryDividers(rows) {
 // Pure flagging — status only. Order qty and marking things as ordered
 // live in the Ordering tab, which works off whatever gets flagged here.
 
+// Who flagged a row, as a case-insensitive grouping key ("sam" and "Sam " are
+// one person); rows flagged without a name group together under UNNAMED_KEY.
+const UNNAMED_KEY = '__unnamed';
+const flaggerKey = (row) => (row.staff_flagged_by_name || '').trim().toLowerCase() || UNNAMED_KEY;
+
 function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLocation, onUpdateStatus, onUpdateOrderQty, onClearFlag, lastOrderedByKey, pinnedCategory, mySuppliers, onManageSuppliers }) {
   const itemById = useMemo(() => new Map(items.map(i => [i.id, i])), [items]);
   const [collapsed, setCollapsed] = useState({});
@@ -783,6 +788,7 @@ function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLoc
   const [categoryFilters, setCategoryFilters] = useState([]);
   const [myOnly, setMyOnly] = useState(false);
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [flaggedBy, setFlaggedBy] = useState(null); // flaggerKey of one person, or null for everyone
   const toggleGroup = key => setCollapsed(c => ({ ...c, [key]: !c[key] }));
 
   const availableCategories = useMemo(
@@ -806,8 +812,9 @@ function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLoc
       .filter(r => categoryFilters.length === 0 || categoryFilters.includes(r.item.category))
       .filter(r => !myOnly || mySuppliers.includes(r.supplier))
       .filter(r => !flaggedOnly || r.staff_flag_level)
+      .filter(r => !flaggedBy || (r.staff_flag_level && flaggerKey(r) === flaggedBy))
       .filter(r => !q || r.item.name.toLowerCase().includes(q) || (r.item.sku || '').toLowerCase().includes(q));
-  }, [sites, selectedLocationId, itemById, pinnedCategory, categoryFilters, myOnly, flaggedOnly, mySuppliers, search]);
+  }, [sites, selectedLocationId, itemById, pinnedCategory, categoryFilters, myOnly, flaggedOnly, flaggedBy, mySuppliers, search]);
 
   const grouped = useMemo(() => {
     const groups = {};
@@ -844,6 +851,20 @@ function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLoc
     }
     return [left, right];
   }, [grouped]);
+
+  // Per-person tally for the "Flagged by" chips: this site only, ignoring the
+  // other filters so the chips don't shuffle as you click around.
+  const flaggers = useMemo(() => {
+    const byKey = new Map();
+    sites.forEach(r => {
+      if (r.location_id !== selectedLocationId || !r.staff_flag_level) return;
+      const key = flaggerKey(r);
+      const entry = byKey.get(key) || { key, label: key === UNNAMED_KEY ? 'No name given' : r.staff_flagged_by_name.trim(), count: 0 };
+      entry.count++;
+      byKey.set(key, entry);
+    });
+    return [...byKey.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [sites, selectedLocationId]);
 
   const noStock  = siteRows.filter(r => r.current_status === 'no_stock').length;
   const lowStock = siteRows.filter(r => r.current_status === 'low_stock').length;
@@ -925,6 +946,15 @@ function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLoc
                           a plain muted line with just a tone dot reads as secondary
                           instead of competing with the flag badge above. */}
                       <div className="text-xs text-gray-400 truncate mb-1">{row.item.sku} · {row.item.uom}</div>
+                      {row.staff_flag_level && (
+                        <div className="text-[11px] text-rose-700/80 truncate mb-1">
+                          Flagged by{' '}
+                          {row.staff_flagged_by_name
+                            ? <span className="font-semibold">{row.staff_flagged_by_name}</span>
+                            : <span className="italic text-gray-400">no name given</span>}
+                          {row.staff_flagged_at ? ` · ${timeAgo(new Date(row.staff_flagged_at).getTime())}` : ''}
+                        </div>
+                      )}
                       <div className="inline-flex items-center gap-1.5 text-[10.5px] text-gray-400">
                         <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${LAST_ORDERED_TONE_CLASSES[tone].dot}`} />
                         {info.label}
@@ -1009,6 +1039,27 @@ function StocktakeTab({ items, sites, locations, selectedLocationId, onSelectLoc
               <span className="font-semibold text-gray-900">{staffFlaggedLow}</span> low flag{staffFlaggedLow !== 1 ? 's' : ''}
             </button>
           )}
+        </div>
+      )}
+
+      {flaggers.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mr-0.5">Flagged by</span>
+          {flaggers.map(f => {
+            const active = flaggedBy === f.key;
+            return (
+              <button
+                key={f.key}
+                onClick={() => setFlaggedBy(active ? null : f.key)}
+                title={active ? 'Show everyone again' : `Show only what ${f.key === UNNAMED_KEY ? 'unnamed staff' : f.label} flagged`}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${active ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'}`}
+              >
+                {f.label}
+                <span className={`font-semibold ${active ? 'text-white' : 'text-rose-900'}`}>{f.count}</span>
+                {active && <X size={10} className="flex-shrink-0" />}
+              </button>
+            );
+          })}
         </div>
       )}
 

@@ -568,10 +568,11 @@ function SetupStep({ data, selectedGroupId, onSelectGroup, selectedLocationId, o
 
           <div style={{ marginBottom: 20 }}>
             <label style={eyebrowStyle}>Your name</label>
-            <input value={name} onChange={e => onNameChange(e.target.value)} placeholder="So this check has a name on it" style={inputStyle} />
+            <input value={name} onChange={e => onNameChange(e.target.value)} placeholder="So we know who flagged what" style={inputStyle} />
           </div>
 
-          <button type="button" onClick={onStart} disabled={!selectedLocationId} style={primaryButtonStyle(!selectedLocationId)}>
+          {/* The name is what R-Stock shows next to each flag, so a check can't start without one */}
+          <button type="button" onClick={onStart} disabled={!selectedLocationId || !name.trim()} style={primaryButtonStyle(!selectedLocationId || !name.trim())}>
             Start Check
           </button>
         </>
