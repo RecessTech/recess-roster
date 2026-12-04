@@ -775,6 +775,149 @@ function withCategoryDividers(rows) {
 // Pure flagging — status only. Order qty and marking things as ordered
 // live in the Ordering tab, which works off whatever gets flagged here.
 
+// Every active staff flag in one list -- SKUs and prepared components, every
+// site -- so you can see at a glance what's been flagged, how urgent, by whom
+// and when. (Stocktake shows SKU flags inline per site; prepared-component
+// flags appear nowhere else in R-Stock.) Clearing dismisses a flag, exactly
+// as it does from Stocktake.
+function StaffFlagsTab({ items, sites, components, componentSites, locations, onClearItemFlag, onClearComponentFlag }) {
+  const [siteId, setSiteId] = useState('');      // '' = all sites
+  const [level, setLevel] = useState('all');     // 'all' | 'order_soon' | 'low'
+  const [person, setPerson] = useState(null);    // flaggerKey, or null for everyone
+
+  const all = useMemo(() => {
+    const itemById = new Map(items.map(i => [i.id, i]));
+    const componentById = new Map(components.map(c => [c.id, c]));
+    const siteIds = new Set(locations.map(l => l.id));
+    const rows = [];
+    sites.forEach(r => {
+      const it = itemById.get(r.item_id);
+      if (!r.staff_flag_level || !it || !siteIds.has(r.location_id)) return;
+      rows.push({ key: `i-${r.id}`, kind: 'item', rowId: r.id, name: it.name, sub: [it.sku, it.uom].filter(Boolean).join(' · '), locationId: r.location_id, level: r.staff_flag_level, by: r.staff_flagged_by_name, at: r.staff_flagged_at });
+    });
+    componentSites.forEach(r => {
+      const c = componentById.get(r.component_id);
+      if (!r.staff_flag_level || !c || !siteIds.has(r.location_id)) return;
+      rows.push({ key: `c-${r.id}`, kind: 'component', rowId: r.id, name: c.name, sub: c.uom || '', locationId: r.location_id, level: r.staff_flag_level, by: r.staff_flagged_by_name, at: r.staff_flagged_at });
+    });
+    return rows;
+  }, [items, sites, components, componentSites, locations]);
+
+  const scoped = all.filter(r => (!siteId || r.locationId === siteId) && (level === 'all' || r.level === level));
+  const flaggers = useMemo(() => {
+    const byKey = new Map();
+    scoped.forEach(r => {
+      const key = flaggerKey({ staff_flagged_by_name: r.by });
+      const e = byKey.get(key) || { key, label: key === UNNAMED_KEY ? 'No name given' : r.by.trim(), count: 0 };
+      e.count++;
+      byKey.set(key, e);
+    });
+    return [...byKey.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  }, [scoped]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // If the person you'd filtered to has nothing left in this scope, drop the filter
+  const activePerson = person && flaggers.some(f => f.key === person) ? person : null;
+  const visible = scoped
+    .filter(r => !activePerson || flaggerKey({ staff_flagged_by_name: r.by }) === activePerson)
+    .sort((a, b) => (a.level === b.level ? 0 : a.level === 'order_soon' ? -1 : 1) || new Date(b.at || 0) - new Date(a.at || 0));
+
+  const locationName = (id) => locations.find(l => l.id === id)?.name || '—';
+  const urgentCount = all.filter(r => r.level === 'order_soon').length;
+  const pill = (active, onClick, label, extra) => (
+    <button onClick={onClick} className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${active ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>{label}{extra}</button>
+  );
+
+  return (
+    <div className="space-y-4 animate-fade-in">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-gray-900">Staff flags</h2>
+          <p className="text-xs text-gray-400">
+            {all.length === 0 ? 'Nothing flagged right now' : `${all.length} active · ${urgentCount} urgent`} · from the staff Stock Check, SKUs and prepared components
+          </p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex bg-gray-100 p-0.5 rounded-lg">
+            {pill(siteId === '', () => setSiteId(''), 'All sites')}
+            {locations.map(l => <React.Fragment key={l.id}>{pill(siteId === l.id, () => setSiteId(l.id), l.name)}</React.Fragment>)}
+          </div>
+          <div className="flex bg-gray-100 p-0.5 rounded-lg">
+            {pill(level === 'all', () => setLevel('all'), 'All')}
+            {pill(level === 'order_soon', () => setLevel('order_soon'), 'Urgent')}
+            {pill(level === 'low', () => setLevel('low'), 'Running low')}
+          </div>
+        </div>
+      </div>
+
+      {flaggers.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 mr-0.5">Flagged by</span>
+          {flaggers.map(f => {
+            const active = activePerson === f.key;
+            return (
+              <button key={f.key} onClick={() => setPerson(active ? null : f.key)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${active ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'}`}>
+                {f.label}
+                <span className={`font-semibold ${active ? 'text-white' : 'text-rose-900'}`}>{f.count}</span>
+                {active && <X size={10} className="flex-shrink-0" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <EmptyState Icon={Flag} title={all.length === 0 ? 'No active flags' : 'No flags match those filters'}
+          hint={all.length === 0 ? 'When staff flag something running low on the Stock Check, it shows up here with their name.' : undefined} />
+      ) : (
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-soft overflow-hidden">
+          <table className="w-full">
+            <thead>
+              <tr className="text-left text-[11px] font-semibold uppercase tracking-wide text-gray-400 border-b border-gray-100">
+                <th className="px-4 py-2.5">Item</th>
+                <th className="px-3 py-2.5">Site</th>
+                <th className="px-3 py-2.5">Level</th>
+                <th className="px-3 py-2.5">Flagged by</th>
+                <th className="px-3 py-2.5">When</th>
+                <th className="px-3 py-2.5 w-10" />
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map(r => (
+                <tr key={r.key} className="border-b border-gray-50 last:border-b-0 hover:bg-gray-50/70">
+                  <td className="px-4 py-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[15px] font-semibold text-gray-900">{r.name}</span>
+                      {r.kind === 'component' && <span className="px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-100 text-[10px] font-semibold">Prepared</span>}
+                    </div>
+                    {r.sub && <div className="text-xs text-gray-400">{r.sub}</div>}
+                  </td>
+                  <td className="px-3 py-2.5 text-sm text-gray-600 whitespace-nowrap">{locationName(r.locationId)}</td>
+                  <td className="px-3 py-2.5">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap ${r.level === 'order_soon' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
+                      <Flag size={9} className="flex-shrink-0" />{r.level === 'order_soon' ? 'Urgent' : 'Running Low'}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2.5 text-sm text-gray-800 whitespace-nowrap">
+                    {r.by ? <span className="font-medium">{r.by}</span> : <span className="italic text-gray-400">no name given</span>}
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-gray-500 whitespace-nowrap" title={r.at ? new Date(r.at).toLocaleString('en-AU') : undefined}>
+                    {r.at ? timeAgo(new Date(r.at).getTime()) : '—'}
+                  </td>
+                  <td className="px-3 py-2.5 text-right">
+                    <button onClick={() => (r.kind === 'item' ? onClearItemFlag(r.rowId) : onClearComponentFlag(r.rowId))}
+                      title="Clear this flag" className="p-1.5 rounded-md text-gray-300 hover:text-rose-600 hover:bg-rose-50 transition-colors"><X size={14} /></button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Who flagged a row, as a case-insensitive grouping key ("sam" and "Sam " are
 // one person); rows flagged without a name group together under UNNAMED_KEY.
 const UNNAMED_KEY = '__unnamed';
@@ -3593,6 +3736,7 @@ export default function StockApp({ user, org }) {
   const [selectedLocationId, setSelectedLocationId] = useState(null);
   const [skuGroups, setSkuGroups] = useState([]);
   const [recipeComponents, setRecipeComponents] = useState([]);
+  const [componentFlags, setComponentFlags] = useState([]); // flagged component_sites rows
 
   useEffect(() => { loadData(); }, [org?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -3600,7 +3744,7 @@ export default function StockApp({ user, org }) {
     if (!org?.id) return;
     setLoading(true);
     try {
-      const [locs, stockItems, itemSites, history, confirmations, assignments, metadata, members, groups, components] = await Promise.all([
+      const [locs, stockItems, itemSites, history, confirmations, assignments, metadata, members, groups, components, compFlags] = await Promise.all([
         db.getLocations(org.id),
         db.getStockItems(org.id),
         db.getStockItemSites(org.id),
@@ -3611,6 +3755,7 @@ export default function StockApp({ user, org }) {
         db.getOrgMembersWithEmail(org.id),
         db.getSkuGroupsWithItems(org.id),
         db.getRecipeComponents(org.id),
+        db.getComponentFlags(org.id),
       ]);
       setLocations(locs);
       setItems(stockItems);
@@ -3622,6 +3767,7 @@ export default function StockApp({ user, org }) {
       setOrgMembers(members);
       setSkuGroups(groups);
       setRecipeComponents(components);
+      setComponentFlags(compFlags);
       setSelectedLocationId(prev => prev && locs.some(l => l.id === prev) ? prev : (locs.find(l => l.active)?.id || locs[0]?.id || null));
     } catch (err) {
       toast.error('Failed to load stock data: ' + (err.message || 'unknown error'));
@@ -3677,6 +3823,17 @@ export default function StockApp({ user, org }) {
     }
   }
 
+  async function handleClearComponentFlag(rowId) {
+    setComponentFlags(prev => prev.filter(r => r.id !== rowId));
+    try {
+      await db.clearComponentFlag(rowId);
+    } catch (err) {
+      toast.error('Failed to clear flag: ' + (err.message || 'unknown error'));
+      console.error(err);
+      loadData();
+    }
+  }
+
   async function handleOrderQtyUpdate(siteRowId, orderQty) {
     setSites(prev => prev.map(s => s.id === siteRowId ? { ...s, order_qty: orderQty } : s));
     try {
@@ -3710,9 +3867,13 @@ export default function StockApp({ user, org }) {
     }
   }
 
+  // Active staff flags across SKUs and prepared components, for the tab badge
+  const staffFlagCount = sites.filter(r => r.staff_flag_level).length + componentFlags.length;
+
   const TABS = [
     { id: 'items',     label: 'Items',     Icon: Package },
     { id: 'stocktake', label: 'Stocktake', Icon: ClipboardList },
+    { id: 'staff-flags', label: 'Staff Flags', Icon: AlertTriangle },
     { id: 'stock-check', label: 'Stock Check', Icon: Flag },
     { id: 'packaging', label: 'Packaging', Icon: Box },
     { id: 'ordering',  label: 'Ordering',  Icon: ShoppingCart },
@@ -3768,6 +3929,9 @@ export default function StockApp({ user, org }) {
           >
             <Icon size={15} />
             {label}
+            {id === 'staff-flags' && staffFlagCount > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none">{staffFlagCount}</span>
+            )}
           </button>
         ))}
       </div>
@@ -3794,6 +3958,17 @@ export default function StockApp({ user, org }) {
           lastOrderedByKey={lastOrderedByKey}
           mySuppliers={mySuppliers}
           onManageSuppliers={() => setShowAssignmentsModal(true)}
+        />
+      )}
+      {activeTab === 'staff-flags' && (
+        <StaffFlagsTab
+          items={items}
+          sites={sites}
+          components={recipeComponents}
+          componentSites={componentFlags}
+          locations={activeLocations}
+          onClearItemFlag={handleClearFlag}
+          onClearComponentFlag={handleClearComponentFlag}
         />
       )}
       {activeTab === 'stock-check' && (
