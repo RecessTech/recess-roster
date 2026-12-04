@@ -1175,6 +1175,28 @@ export const db = {
     return data;
   },
 
+  // Staff flags on prepared components (the sauces/dressings etc. staff can flag
+  // from the Stock Check alongside SKUs). Same staff_flag_* columns as
+  // stock_item_sites, kept per component per site -- see public-stock-check.
+  // Only flagged rows are fetched; unflagged ones carry nothing to show.
+  async getComponentFlags(orgId) {
+    const { data, error } = await supabase
+      .from('component_sites')
+      .select('*')
+      .eq('org_id', orgId)
+      .not('staff_flag_level', 'is', null);
+    if (error) throw error;
+    return data || [];
+  },
+
+  async clearComponentFlag(rowId) {
+    const { error } = await supabase
+      .from('component_sites')
+      .update({ staff_flag_level: null, staff_flagged_at: null, staff_flagged_by_name: null, updated_at: new Date().toISOString() })
+      .eq('id', rowId);
+    if (error) throw error;
+  },
+
   async updateSiteItemOrderQty(siteRowId, orderQty) {
     const { data, error } = await supabase
       .from('stock_item_sites')
