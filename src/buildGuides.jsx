@@ -280,7 +280,6 @@ export const BUILD_GUIDES = {
       layer('Seasoning', 'Recess seasoning (3g)', 'garnish'),
       layer('Tamari Almonds', '25g', 'garnish'),
       layer('Avocado', '90g', 'avocado'),
-      layer('Swiss Cheese', '40g', 'cheese'),
       layer('Zucchini Pickles', '40g', 'pickle'),
       layer('Quinoa', '50g', 'mix'),
       layer('Sweet Potato', '100g', 'mix'),
