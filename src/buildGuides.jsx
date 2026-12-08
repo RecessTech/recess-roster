@@ -244,6 +244,49 @@ export const BUILD_GUIDES = {
       baseLayer('Bread Slice', '', 'bread'),
     ],
   },
+  // Salads: built leaf-first in the bowl, then the bigger items, then the
+  // sprinkling elements on top. Listed TOP first / BASE last like the rest.
+  'Chicken & Greens': {
+    category: 'Salads',
+    layers: [
+      topLayer('Pesto Dressing', '60g', 'sauce'),
+      layer('Dill', '5g', 'garnish'),
+      layer('Pepitas', '10g', 'garnish'),
+      layer('Fetta', '30g', 'cheese'),
+      layer('Pickled Onion', '20g', 'pickle'),
+      layer('Pesto Chicken Mix', '90g', 'mix'),
+      layer('Cherry Toms', '80g', 'tomato'),
+      layer('Cucumber', '60g', 'veg'),
+      layer('Baby Cos Gem', '45g', 'veg'),
+      baseLayer('Rocket', '45g', 'veg'),
+    ],
+  },
+  'Chicken Caesar': {
+    category: 'Salads',
+    layers: [
+      topLayer('Caesar Dressing', '60g', 'sauce'),
+      layer('Chives', '2g', 'garnish'),
+      layer('Bacon Streaky', '60g', 'meat'),
+      layer('Grated Parmesan', '30g', 'garnish'),
+      layer('Croutons', '20g', 'garnish'),
+      layer('Club Mix', '90g', 'mix'),
+      baseLayer('Baby Cos Gem', '90g', 'veg'),
+    ],
+  },
+  'Veg & Grains': {
+    category: 'Salads',
+    layers: [
+      topLayer('Vinaigrette', '60g', 'sauce'),
+      layer('Seasoning', 'Recess seasoning (3g)', 'garnish'),
+      layer('Tamari Almonds', '25g', 'garnish'),
+      layer('Avocado', '90g', 'avocado'),
+      layer('Zucchini Pickles', '40g', 'pickle'),
+      layer('Quinoa', '50g', 'mix'),
+      layer('Sweet Potato', '100g', 'mix'),
+      layer('Kale', '45g', 'veg'),
+      baseLayer('Rocket', '45g', 'veg'),
+    ],
+  },
 };
 
 export function normaliseItemName(name) {
@@ -266,16 +309,21 @@ const MIX_COLORS = {
   'Club Mix': '#C99A5E',
   'Chickpea Mix': '#CBB27E',
   'Pesto Chicken': '#8A9D5E',
+  'Pesto Chicken Mix': '#8A9D5E',
+  'Sweet Potato': '#E0883A',
+  'Quinoa': '#E3CFA0',
 };
 const SAUCE_COLORS = {
   'Mayo': '#EDE4C8', 'Vegan Mayo': '#EDE4C8', 'Vegan Chilli Mayo': '#E1663D',
   'Chilli Mayo': '#E1663D', 'Mustard Mayo': '#DDAA2A', 'Horseradish Mayo': '#EDE4C8',
   'Tomato Chutney': '#9E3226', 'Honey': '#DB9A16', 'Chilli Crisp': '#B92A1B',
-  'American Mustard': '#DDAA2A',
+  'American Mustard': '#DDAA2A', 'Pesto Dressing': '#6E8F3A',
+  'Caesar Dressing': '#EDE4C8', 'Vinaigrette': '#D9B64A',
 };
 const GARNISH_COLORS = {
   'Chives': '#3E7A4A', 'Dill': '#2E5C3A', 'Seasoning': '#5C4A2E',
-  'Parmesan': '#DFC96A', 'Crispy Shallots': '#B5842E',
+  'Parmesan': '#DFC96A', 'Grated Parmesan': '#DFC96A', 'Crispy Shallots': '#B5842E',
+  'Pepitas': '#5E8F3A', 'Croutons': '#C99A4E', 'Tamari Almonds': '#8A5A2E',
 };
 
 // Flat, clean icon set -- one consistent stroke weight, minimal texture,

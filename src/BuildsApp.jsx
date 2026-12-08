@@ -16,7 +16,7 @@ export default function BuildsApp({ org }) {
     setLoading(true);
     try {
       const all = await db.getProductionItems(orgId);
-      const relevant = all.filter(i => i.active !== false && (i.category === 'Sandwiches' || i.category === 'Toasties'));
+      const relevant = all.filter(i => i.active !== false && ['Sandwiches', 'Toasties', 'Salads'].includes(i.category));
       setItems(relevant);
       setSelectedId(prev => (prev && relevant.some(i => i.id === prev)) ? prev : (relevant[0]?.id ?? null));
     } catch (err) {
@@ -51,7 +51,7 @@ export default function BuildsApp({ org }) {
     <div className="h-full flex flex-col" style={{ background: 'var(--app-bg)' }}>
       <div className="shrink-0 border-b px-4 py-2.5 flex items-center gap-3 bg-white" style={{ borderColor: 'var(--top-border)' }}>
         <Layers size={16} style={{ color: 'var(--primary)' }} />
-        <span className="text-sm font-semibold text-gray-700">Sandwich &amp; Toastie Build Guides</span>
+        <span className="text-sm font-semibold text-gray-700">Sandwich, Toastie &amp; Salad Build Guides</span>
         <span className="text-xs text-gray-400">— assembly reference for the line</span>
       </div>
 

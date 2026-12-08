@@ -43,14 +43,14 @@ serve(async (req) => {
       .eq('org_id', org.id)
       .single();
 
-    // Build guides only exist for Sandwiches and Toasties -- read-only
+    // Build guides only exist for Sandwiches, Toasties and Salads -- read-only
     // reference data, nothing time- or day-scoped like the other public
     // views, so there's no date param here.
     const { data: items } = await supabase
       .from('production_items')
       .select('id, name, category, active')
       .eq('org_id', org.id)
-      .in('category', ['Sandwiches', 'Toasties'])
+      .in('category', ['Sandwiches', 'Toasties', 'Salads'])
       .order('sort_order', { ascending: true })
       .order('created_at', { ascending: true });
 
